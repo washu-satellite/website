@@ -18,6 +18,7 @@ import { Route as InfoSessionsRouteImport } from './routes/info-sessions'
 import { Route as ErrorRouteImport } from './routes/error'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as ApplyRouteImport } from './routes/apply'
+import { Route as AirisRouteImport } from './routes/airis'
 import { Route as R9njdxq3eRouteImport } from './routes/9njdxq3e'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as TeamIndexRouteImport } from './routes/team/index'
@@ -73,6 +74,11 @@ const ContactRoute = ContactRouteImport.update({
 const ApplyRoute = ApplyRouteImport.update({
   id: '/apply',
   path: '/apply',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AirisRoute = AirisRouteImport.update({
+  id: '/airis',
+  path: '/airis',
   getParentRoute: () => rootRouteImport,
 } as any)
 const R9njdxq3eRoute = R9njdxq3eRouteImport.update({
@@ -135,6 +141,7 @@ const TeamPeopleUser_slugRoute = TeamPeopleUser_slugRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/9njdxq3e': typeof R9njdxq3eRoute
+  '/airis': typeof AirisRoute
   '/apply': typeof ApplyRoute
   '/contact': typeof ContactRoute
   '/error': typeof ErrorRoute
@@ -157,6 +164,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/9njdxq3e': typeof R9njdxq3eRoute
+  '/airis': typeof AirisRoute
   '/apply': typeof ApplyRoute
   '/contact': typeof ContactRoute
   '/error': typeof ErrorRoute
@@ -180,6 +188,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/9njdxq3e': typeof R9njdxq3eRoute
+  '/airis': typeof AirisRoute
   '/apply': typeof ApplyRoute
   '/contact': typeof ContactRoute
   '/error': typeof ErrorRoute
@@ -204,6 +213,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/9njdxq3e'
+    | '/airis'
     | '/apply'
     | '/contact'
     | '/error'
@@ -226,6 +236,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/9njdxq3e'
+    | '/airis'
     | '/apply'
     | '/contact'
     | '/error'
@@ -248,6 +259,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/9njdxq3e'
+    | '/airis'
     | '/apply'
     | '/contact'
     | '/error'
@@ -271,6 +283,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   R9njdxq3eRoute: typeof R9njdxq3eRoute
+  AirisRoute: typeof AirisRoute
   ApplyRoute: typeof ApplyRoute
   ContactRoute: typeof ContactRoute
   ErrorRoute: typeof ErrorRoute
@@ -356,6 +369,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApplyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/airis': {
+      id: '/airis'
+      path: '/airis'
+      fullPath: '/airis'
+      preLoaderRoute: typeof AirisRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/9njdxq3e': {
       id: '/9njdxq3e'
       path: '/9njdxq3e'
@@ -439,6 +459,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   R9njdxq3eRoute: R9njdxq3eRoute,
+  AirisRoute: AirisRoute,
   ApplyRoute: ApplyRoute,
   ContactRoute: ContactRoute,
   ErrorRoute: ErrorRoute,
