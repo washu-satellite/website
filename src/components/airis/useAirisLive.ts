@@ -21,6 +21,8 @@ export type AirisLive = {
   camera_c: number | null;
   camera_ts: number | null;
   camera_limit_c: number;
+  images_taken?: number;
+  images_since?: number;
   adapt: {
     lat: number;
     lon: number;
