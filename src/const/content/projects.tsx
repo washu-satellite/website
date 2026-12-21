@@ -142,6 +142,7 @@ export const ProjectPages: { [K in any]: ProjectPageType } = {
             posterUrl: "/posters/airis_poster.pdf",
             image: "/projects/airis.png",
             frameSequence: { dir: "/frames/airis", count: 60, aspect: 1.1177, width: 1149 },
+            liveUrl: "/airis",
             imagePosition: "left",
             imageSize: "60rem"
         },
