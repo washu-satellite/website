@@ -1,6 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight } from "lucide-react";
 import DividerHeading from "@/components/DividerHeading";
 import { StatField } from "@/components/stat-field";
 import PointingDial from "@/components/airis/PointingDial";
@@ -235,29 +234,6 @@ function AirisLivePage() {
             <h1 className="font-black text-6xl md:text-8xl uppercase text-foreground dark:text-white pb-2 dark:drop-shadow-[0_1.2px_1.2px_rgba(0,0,0,0.8)]">
               AIRIS
             </h1>
-            <div className="flex flex-col gap-1" aria-live="polite">
-              <p className={cn("flex items-center gap-3 font-mono font-semibold text-4xl md:text-5xl tracking-[0.12em]", STATE_TEXT[state], stale && "opacity-50")}>
-                <span className="sr-only">AIRIS status: </span>
-                <span aria-hidden className={cn("w-3 h-3 rounded-full bg-current", state !== "OFFLINE" && state !== "CONNECTING" && !stale && "motion-safe:animate-pulse")} />
-                {state === "CONNECTING" ? "…" : state}
-              </p>
-              <p className="text-foreground/80">{detail}</p>
-            </div>
-            <p className="font-mono text-xs text-foreground/50">
-              {data ? `Updated ${ago(now - data.ts)} ago` : "\u00a0"}
-            </p>
-            <p className="text-foreground/80 max-w-[38rem]">
-              AIRIS is our telescope on NASA&rsquo;s ADAPT balloon. When ADAPT detects a gamma-ray burst, AIRIS has about
-              30 seconds to point at it and photograph the fading afterglow. This page shows what it&rsquo;s doing right now.
-            </p>
-            <Link
-              to="/projects/$project_slug"
-              params={{ project_slug: "airis" }}
-              className="group inline-flex items-center gap-2 font-mono text-sm uppercase tracking-wider text-accent-red hover:text-accent-red-hover"
-            >
-              About the mission
-              <ArrowRight className="w-4 h-4 group-hover:translate-x-[3px] transition-transform duration-300" />
-            </Link>
           </div>
         </section>
 
@@ -301,13 +277,18 @@ function AirisLivePage() {
                       {!p ? "No position yet" : p.calibrated ? describePointing(p.elev) : "Approximate until calibrated"}
                     </Note>
                   </ReadingTile>
-                  <ReadingTile label="Altitude">
-                    <Reading value={a ? Math.round(a.alt_ft).toLocaleString("en-US") : "—"} unit={a ? "ft" : undefined} muted={!a || (fixAge !== null && fixAge > 1800)} />
-                    <Note tone={fixAge !== null && fixAge > 1800 ? "warn" : undefined}>
-                      {a ? `${(a.alt_ft * 0.0003048).toFixed(1)} km` : "No GPS fix yet"}
-                      {fixAge !== null && fixAge > 1800 ? ` · fix ${ago(fixAge)} old` : ""}
-                    </Note>
-                  </ReadingTile>
+                  <div className="flex flex-col gap-4">
+                    <ReadingTile label="Altitude">
+                      <Reading value={a ? Math.round(a.alt_ft).toLocaleString("en-US") : "—"} unit={a ? "ft" : undefined} muted={!a || (fixAge !== null && fixAge > 1800)} />
+                      <Note tone={fixAge !== null && fixAge > 1800 ? "warn" : undefined}>
+                        {a ? `${(a.alt_ft * 0.0003048).toFixed(1)} km` : "No GPS fix yet"}
+                        {fixAge !== null && fixAge > 1800 ? ` · fix ${ago(fixAge)} old` : ""}
+                      </Note>
+                    </ReadingTile>
+                    <ReadingTile label="Images taken">
+                      <Reading value={data?.images_taken != null ? data.images_taken.toLocaleString("en-US") : "—"} muted={data?.images_taken == null} />
+                    </ReadingTile>
+                  </div>
                   <ReadingTile label="Temperatures">
                     <div className="flex flex-col gap-3">
                       <div className="flex flex-col">
@@ -320,8 +301,15 @@ function AirisLivePage() {
                       </div>
                     </div>
                   </ReadingTile>
-                  <ReadingTile label="Images taken">
-                    <Reading value={data?.images_taken != null ? data.images_taken.toLocaleString("en-US") : "—"} muted={data?.images_taken == null} />
+                  <ReadingTile label="Mode">
+                    <div className="flex flex-col gap-1" aria-live="polite">
+                      <p className={cn("flex items-center gap-3 font-mono font-semibold text-2xl md:text-3xl tracking-[0.12em]", STATE_TEXT[state], stale && "opacity-50")}>
+                        <span className="sr-only">AIRIS status: </span>
+                        <span aria-hidden className={cn("w-2.5 h-2.5 rounded-full bg-current", state !== "OFFLINE" && state !== "CONNECTING" && !stale && "motion-safe:animate-pulse")} />
+                        {state === "CONNECTING" ? "…" : state}
+                      </p>
+                      <Note>{detail}</Note>
+                    </div>
                   </ReadingTile>
                 </div>
 
