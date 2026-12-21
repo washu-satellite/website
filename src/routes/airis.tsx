@@ -1,0 +1,358 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowRight, Box, Camera, Map as MapIcon } from "lucide-react";
+import DividerHeading from "@/components/DividerHeading";
+import { StatField } from "@/components/stat-field";
+import AntarcticaMap from "@/components/airis/AntarcticaMap";
+import PointingDial from "@/components/airis/PointingDial";
+import { AIRIS_BASE, ago, useAirisLive, useTicker, type AirisLive, type AirisState } from "@/components/airis/useAirisLive";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/airis")({
+  head: () => ({
+    meta: [
+      { title: "AIRIS Live | WashU Satellite" },
+      {
+        name: "description",
+        content: "Live status of AIRIS, the WashU Satellite telescope flying on NASA's ADAPT balloon over Antarctica.",
+      },
+      { property: "og:title", content: "AIRIS, live from Antarctica" },
+      {
+        property: "og:description",
+        content: "Follow our student-built telescope on NASA's ADAPT balloon: where it's pointing, how high it is and what its camera sees.",
+      },
+      { property: "og:image", content: "https://www.washusatellite.com/projects/airis.png" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
+  component: AirisLivePage,
+});
+
+type Shown = AirisState | "CONNECTING";
+
+// Text colours only: the word is the headline, not a chip. Darker shades in light mode for contrast.
+const STATE_TEXT: Record<Shown, string> = {
+  IDLE: "text-green-700 dark:text-green-500",
+  OBSERVING: "text-accent-red",
+  SLEWING: "text-amber-700 dark:text-amber-500",
+  SAFE: "text-blue-700 dark:text-blue-400",
+  OFFLINE: "text-foreground/50",
+  CONNECTING: "text-foreground/50",
+};
+
+/** After this long without a word from the gondola, the state is shown greyed out. */
+const STALE_S = 300;
+
+/** The homepage's launch-card look (red icon bubble, mono title), kept for the three large media tiles. */
+function MediaTile(props: { icon: ReactNode; title: string; blurb: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("min-w-0 rounded-md border border-border bg-background p-4 flex flex-col gap-3", props.className)}>
+      <div className="flex flex-row items-center gap-2">
+        <div className="rounded-full bg-red-500/40 p-2 shrink-0">{props.icon}</div>
+        <div className="flex flex-col min-w-0">
+          <h3 className="font-mono uppercase text-sm font-semibold tracking-wide">{props.title}</h3>
+          <p className="text-xs text-foreground/60">{props.blurb}</p>
+        </div>
+      </div>
+      {props.children}
+    </div>
+  );
+}
+
+/** Plain reading tile: a StatField-style label, one big number, an optional footnote pinned to the bottom. */
+function ReadingTile(props: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 rounded-md border border-border bg-background p-4 flex flex-col gap-2">
+      <h3 className="uppercase font-mono text-xs text-foreground/60">{props.label}</h3>
+      {props.children}
+    </div>
+  );
+}
+
+function Reading(props: { value: string; unit?: string; muted?: boolean }) {
+  return (
+    <p className={cn("font-mono font-semibold text-3xl md:text-4xl tabular-nums", props.muted && "text-foreground/50")}>
+      {props.value}
+      {props.unit && <span className="text-base font-normal text-foreground/60 pl-1">{props.unit}</span>}
+    </p>
+  );
+}
+
+function Note(props: { children: ReactNode; tone?: "ok" | "warn" | "bad"; title?: string }) {
+  return (
+    <p
+      title={props.title}
+      className={cn("mt-auto pt-1 text-sm text-foreground/60", {
+        "text-green-700 dark:text-green-500": props.tone === "ok",
+        "text-amber-700 dark:text-amber-500": props.tone === "warn",
+        "text-accent-red": props.tone === "bad",
+      })}
+    >
+      {props.children}
+    </p>
+  );
+}
+
+const toF = (c: number) => Math.round(c * 1.8 + 32);
+
+function Temperature(props: { c: number | null; ts: number | null; limit: number; now: number }) {
+  if (props.c == null || props.ts == null) {
+    return (
+      <>
+        <Reading value="—" muted />
+        <Note>No reading yet</Note>
+      </>
+    );
+  }
+  const age = props.now - props.ts;
+  const stale = age > 600;
+  const tone = props.c >= props.limit ? "bad" : props.c >= props.limit - 5 ? "warn" : "ok";
+  const word = tone === "bad" ? "Too hot" : tone === "warn" ? "Running warm" : "Normal";
+  return (
+    <>
+      <Reading value={props.c.toFixed(1)} unit={`°C · ${toF(props.c)} °F`} muted={stale} />
+      <Note tone={stale ? undefined : tone} title={`Safe up to ${props.limit} °C`}>
+        {stale ? `Last reading ${ago(age)} ago` : word}
+      </Note>
+    </>
+  );
+}
+
+function describePointing(elev: number) {
+  if (elev >= 80) return "Pointing straight up";
+  if (elev >= 30) return "Pointing high in the sky";
+  if (elev >= 0) return "Pointing low, near the horizon";
+  return "Pointing below the horizon";
+}
+
+/**
+ * Engineering camera. Newer AIRIS servers hand out one JPEG per request (/cam/0/frame), which works
+ * everywhere and costs one image every 10 s; older ones only have the MJPEG stream (/cam/0). Each new
+ * frame is preloaded off-screen and swapped in when complete, so the picture never blanks between frames.
+ */
+function CameraFeed(props: { data: AirisLive | null; now: number }) {
+  const [good, setGood] = useState<string | null>(null);
+  const [stream, setStream] = useState(false);
+  const [misses, setMisses] = useState(0);
+  const [n, setN] = useState(0);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => { if (!document.hidden) setN((x) => x + 1); }, stream ? 30_000 : 10_000);
+    return () => clearInterval(id);
+  }, [stream]);
+
+  useEffect(() => {
+    if (stream) return;
+    const url = `${AIRIS_BASE}/cam/0/frame?after=0&n=${n}`;
+    const im = new Image();
+    im.onload = () => { setGood(url); setMisses(0); };
+    im.onerror = () => setMisses((m) => m + 1);
+    im.src = url;
+    return () => { im.onload = im.onerror = null; };
+  }, [n, stream]);
+
+  // A dropped stream is reopened on the next tick; a working one is left alone.
+  useEffect(() => { if (stream && !good) setRetry((r) => r + 1); }, [n, stream]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Two misses in a row and the server has no single-frame endpoint: fall back to the stream.
+  useEffect(() => { if (misses >= 2 && !good) setStream(true); }, [misses, good]);
+
+  const frameTs = props.data?.camera.frame_ts ?? null;
+  const age = frameTs ? props.now - frameTs : null;
+  const fresh = age !== null && age < 90;
+  const src = stream ? `${AIRIS_BASE}/cam/0?r=${retry}` : good;
+
+  return (
+    <div className="relative flex-1 min-h-[14rem] aspect-[4/3] lg:aspect-auto bg-black rounded-sm overflow-hidden border border-border">
+      {!good && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-center p-6 bg-[repeating-linear-gradient(45deg,_var(--pattern-fg)_0,_var(--pattern-fg)_1px,_transparent_0,_transparent_50%)] bg-[size:10px_10px] [--pattern-fg:theme(colors.white/6%)]">
+          <p className="font-mono uppercase text-sm tracking-wider text-white/70">Camera off</p>
+          <p className="text-xs text-white/50 max-w-[18rem]">Frames show up here when the engineering camera is on.</p>
+        </div>
+      )}
+      {src && (
+        <img
+          key={stream ? `s${retry}` : "f"}
+          src={src}
+          alt="Engineering camera view of the telescope on the gondola"
+          className="absolute inset-0 w-full h-full object-contain"
+          onLoad={() => stream && setGood(src)}
+          onError={() => stream && setGood(null)}
+        />
+      )}
+      {good && (
+        <span className="absolute left-2 bottom-2 inline-flex items-center gap-2 rounded-sm border border-white/15 bg-black/60 backdrop-blur-md px-2 py-0.5 font-mono text-xs text-white/80">
+          <span className={cn("w-1.5 h-1.5 rounded-full", fresh || stream ? "bg-accent-red motion-safe:animate-pulse" : "bg-white/40")} />
+          {stream ? "Live stream" : age === null ? "Latest frame" : fresh ? "Live" : `Frame from ${ago(age)} ago`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function dm(v: number, pos: string, neg: string) {
+  const a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60;
+  return `${d}° ${m.toFixed(2).padStart(5, "0")}′ ${v >= 0 ? pos : neg}`;
+}
+
+function kmBetween(a: [number, number], b: [number, number]) {
+  const R = 6371, r = Math.PI / 180, dp = (b[0] - a[0]) * r, dl = (b[1] - a[1]) * r;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dl / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const compass = (deg: number) => COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+
+function AirisLivePage() {
+  const { data, reachable, now: clock } = useAirisLive();
+  useTicker(1000);
+  const now = clock();
+
+  const silentFor = data?.last_data_ts ? now - data.last_data_ts : null;
+  const stale = silentFor !== null && silentFor > STALE_S;
+  const state: Shown = !data ? (reachable ? "CONNECTING" : "OFFLINE") : !reachable ? "OFFLINE" : data.state;
+  const detail = !reachable
+    ? "Can't reach the ground station right now. Retrying."
+    : !data
+      ? "Connecting to the ground station…"
+      : stale && state !== "OFFLINE"
+        ? `Last heard from AIRIS ${ago(silentFor!)} ago`
+        : data.detail;
+  const p = data?.pointing ?? null;
+  const a = data?.adapt ?? null;
+  const fixAge = a?.fix_ts ? now - a.fix_ts : null;
+  const fromMcm = a ? kmBetween([-77.846, 166.676], [a.lat, a.lon]) : null;
+
+  return (
+    <div className="flex-1 overflow-x-hidden">
+      <main>
+        {/* Hero, in the homepage banner's type: mono chip, gradient lowercase headline. */}
+        <section className="relative pt-28 md:pt-40 pb-12 px-4 lg:px-[4rem] overflow-hidden">
+          <img
+            src="/projects/airis.png"
+            alt=""
+            aria-hidden
+            className="pointer-events-none absolute -right-24 -top-8 w-[44rem] max-w-none opacity-70 dark:opacity-60 hidden md:block"
+          />
+          <div className="relative flex flex-col items-start gap-4 max-w-[46rem]">
+            <h1 className="font-black text-6xl md:text-8xl uppercase text-foreground dark:text-white pb-2 dark:drop-shadow-[0_1.2px_1.2px_rgba(0,0,0,0.8)]">
+              AIRIS
+            </h1>
+            <div className="flex flex-col gap-1" aria-live="polite">
+              <p className={cn("flex items-center gap-3 font-mono font-semibold text-4xl md:text-5xl tracking-[0.12em]", STATE_TEXT[state], stale && "opacity-50")}>
+                <span className="sr-only">AIRIS status: </span>
+                <span aria-hidden className={cn("w-3 h-3 rounded-full bg-current", state !== "OFFLINE" && state !== "CONNECTING" && !stale && "motion-safe:animate-pulse")} />
+                {state === "CONNECTING" ? "…" : state}
+              </p>
+              <p className="text-foreground/80">{detail}</p>
+            </div>
+            <p className="font-mono text-xs text-foreground/50">
+              {data ? `Updated ${ago(now - data.ts)} ago` : "\u00a0"}
+            </p>
+            <p className="text-foreground/80 max-w-[38rem]">
+              AIRIS is our telescope on NASA&rsquo;s ADAPT balloon. When ADAPT detects a gamma-ray burst, AIRIS has about
+              30 seconds to point at it and photograph the fading afterglow. This page shows what it&rsquo;s doing right now.
+            </p>
+            <Link
+              to="/projects/$project_slug"
+              params={{ project_slug: "airis" }}
+              className="group inline-flex items-center gap-2 font-mono text-sm uppercase tracking-wider text-accent-red hover:text-accent-red-hover"
+            >
+              About the mission
+              <ArrowRight className="w-4 h-4 group-hover:translate-x-[3px] transition-transform duration-300" />
+            </Link>
+          </div>
+        </section>
+
+        <div className="relative border-t border-border bg-deep-background">
+          <div className="flex flex-col px-2 md:px-4 lg:px-[4rem] gap-8 relative">
+            <div className="border-border md:border-x pb-12">
+              <div className="dots-vertical hidden dark:block absolute z-0 left-0 top-0 w-[10rem] opacity-60 h-full bg-repeat-y" />
+              <div className="relative flex-1 flex flex-col">
+                <DividerHeading index={1}>Live View</DividerHeading>
+                <div className="py-8 px-0 md:px-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                  <MediaTile icon={<Box className="w-4 h-4" />} title="AIRIS on ADAPT" blurb="3D model, posed from live telemetry. Drag to look around.">
+                    <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
+                      <iframe
+                        title="3D view of AIRIS on the ADAPT gondola"
+                        src={`${AIRIS_BASE}/?embed=3d`}
+                        loading="lazy"
+                        className="absolute inset-0 w-full h-full border-0"
+                      />
+                    </div>
+                  </MediaTile>
+                  <MediaTile icon={<Camera className="w-4 h-4" />} title="Engineering camera" blurb="Looks back at the telescope from the gondola.">
+                    <CameraFeed data={data} now={now} />
+                  </MediaTile>
+                </div>
+
+                <DividerHeading index={2}>Telemetry</DividerHeading>
+                <div className="py-8 px-0 md:px-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <ReadingTile label="Pointing">
+                    <div className="flex flex-row items-center justify-between gap-3">
+                      <div className="flex flex-col gap-1 font-mono tabular-nums">
+                        <p className={cn("text-2xl md:text-3xl font-semibold", (!p || !p.calibrated || stale) && "text-foreground/50")}>
+                          {p ? `${p.elev.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">elev</span>
+                        </p>
+                        <p className={cn("text-2xl md:text-3xl font-semibold", (!p || !p.calibrated || stale) && "text-foreground/50")}>
+                          {p ? `${p.az.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">az</span>
+                        </p>
+                      </div>
+                      <PointingDial elev={p?.elev} az={p?.az} calibrated={p?.calibrated} className="max-w-[8.5rem] xl:max-w-[7rem] 2xl:max-w-[8.5rem]" />
+                    </div>
+                    <Note tone={p && !p.calibrated ? "warn" : undefined} title="Elevation is degrees above the horizon. Azimuth is measured from the front of the gondola, not from compass north.">
+                      {!p ? "No position yet" : p.calibrated ? describePointing(p.elev) : "Approximate until calibrated"}
+                    </Note>
+                  </ReadingTile>
+                  <ReadingTile label="Altitude">
+                    <Reading value={a ? Math.round(a.alt_ft).toLocaleString("en-US") : "—"} unit={a ? "ft" : undefined} muted={!a || (fixAge !== null && fixAge > 1800)} />
+                    <Note tone={fixAge !== null && fixAge > 1800 ? "warn" : undefined}>
+                      {a ? `${(a.alt_ft * 0.0003048).toFixed(1)} km · floats near 140,000 ft` : "No GPS fix yet"}
+                      {fixAge !== null && fixAge > 1800 ? ` · fix ${ago(fixAge)} old` : ""}
+                    </Note>
+                  </ReadingTile>
+                  <ReadingTile label="Jetson temp">
+                    <Temperature c={data?.jetson_c ?? null} ts={data?.jetson_ts ?? null} limit={95} now={now} />
+                  </ReadingTile>
+                  <ReadingTile label="Sensor temp">
+                    <Temperature c={data?.camera_c ?? null} ts={data?.camera_ts ?? null} limit={data?.camera_limit_c ?? 65} now={now} />
+                  </ReadingTile>
+                </div>
+
+                <DividerHeading index={3}>Flight Track</DividerHeading>
+                <div className="py-8 px-0 md:px-4">
+                  <MediaTile icon={<MapIcon className="w-4 h-4" />} title="ADAPT position" blurb="The balloon's path around Antarctica, from the Columbia Scientific Balloon Facility's GPS.">
+                    <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start">
+                      <div className="relative aspect-square w-full max-w-[44rem] mx-auto bg-deep-background rounded-sm border border-border overflow-hidden">
+                        <AntarcticaMap
+                          data={data}
+                          label={a ? `Map of Antarctica. ADAPT is at ${dm(a.lat, "N", "S")}, ${dm(a.lon, "E", "W")}, ${Math.round(fromMcm!)} km from McMurdo.` : "Map of Antarctica. Waiting for the balloon's position."}
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-5 lg:pt-2">
+                        <StatField title="Latitude" value={a ? dm(a.lat, "N", "S") : "—"} />
+                        <StatField title="Longitude" value={a ? dm(a.lon, "E", "W") : "—"} />
+                        <StatField title="Ground speed" value={a?.speed_kt != null ? `${a.speed_kt.toFixed(1)} kt · ${Math.round(a.speed_kt * 1.852)} km/h` : "—"} />
+                        <StatField title="Heading" value={a?.heading_deg != null ? `${String(Math.round(a.heading_deg)).padStart(3, "0")}° ${compass(a.heading_deg)}` : "—"} />
+                        <StatField title="From McMurdo" value={fromMcm !== null ? `${Math.round(fromMcm).toLocaleString("en-US")} km` : "—"} />
+                        <StatField
+                          title="GPS fix"
+                          value={a?.fix_ts ? `${new Date(a.fix_ts * 1000).toISOString().slice(11, 16)} UTC` : "—"}
+                        />
+                        <p className="col-span-2 text-sm text-foreground/60">
+                          {fixAge !== null ? `Position updated ${ago(fixAge)} ago.` : "Waiting for the first GPS fix."} McMurdo Station is where the balloon launched.
+                        </p>
+                      </div>
+                    </div>
+                  </MediaTile>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
