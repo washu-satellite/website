@@ -1,9 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, Box, Camera, Map as MapIcon } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import DividerHeading from "@/components/DividerHeading";
 import { StatField } from "@/components/stat-field";
-import AntarcticaMap from "@/components/airis/AntarcticaMap";
 import PointingDial from "@/components/airis/PointingDial";
 import { AIRIS_BASE, ago, useAirisLive, useTicker, type AirisLive, type AirisState } from "@/components/airis/useAirisLive";
 import { cn } from "@/lib/utils";
@@ -44,15 +43,11 @@ const STATE_TEXT: Record<Shown, string> = {
 const STALE_S = 300;
 
 /** The homepage's launch-card look (red icon bubble, mono title), kept for the three large media tiles. */
-function MediaTile(props: { icon: ReactNode; title: string; blurb: string; children: ReactNode; className?: string }) {
+function MediaTile(props: { title: string; children: ReactNode; className?: string }) {
   return (
     <div className={cn("min-w-0 rounded-md border border-border bg-background p-4 flex flex-col gap-3", props.className)}>
       <div className="flex flex-row items-center gap-2">
-        <div className="rounded-full bg-red-500/40 p-2 shrink-0">{props.icon}</div>
-        <div className="flex flex-col min-w-0">
-          <h3 className="font-mono uppercase text-sm font-semibold tracking-wide">{props.title}</h3>
-          <p className="text-xs text-foreground/60">{props.blurb}</p>
-        </div>
+        <h3 className="font-mono uppercase text-sm font-semibold tracking-wide min-w-0">{props.title}</h3>
       </div>
       {props.children}
     </div>
@@ -63,26 +58,26 @@ function MediaTile(props: { icon: ReactNode; title: string; blurb: string; child
 function ReadingTile(props: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0 rounded-md border border-border bg-background p-4 flex flex-col gap-2">
-      <h3 className="uppercase font-mono text-xs text-foreground/60">{props.label}</h3>
+      <h3 className="uppercase font-mono text-sm font-semibold tracking-wide">{props.label}</h3>
       {props.children}
     </div>
   );
 }
 
-function Reading(props: { value: string; unit?: string; muted?: boolean }) {
+function Reading(props: { value: string; unit?: string; muted?: boolean; small?: boolean }) {
   return (
-    <p className={cn("font-mono font-semibold text-3xl md:text-4xl tabular-nums", props.muted && "text-foreground/50")}>
+    <p className={cn("font-mono font-semibold tabular-nums", props.small ? "text-2xl md:text-3xl" : "text-3xl md:text-4xl", props.muted && "text-foreground/50")}>
       {props.value}
       {props.unit && <span className="text-base font-normal text-foreground/60 pl-1">{props.unit}</span>}
     </p>
   );
 }
 
-function Note(props: { children: ReactNode; tone?: "ok" | "warn" | "bad"; title?: string }) {
+function Note(props: { children: ReactNode; tone?: "ok" | "warn" | "bad"; title?: string; compact?: boolean }) {
   return (
     <p
       title={props.title}
-      className={cn("mt-auto pt-1 text-sm text-foreground/60", {
+      className={cn(props.compact ? "text-sm text-foreground/60" : "mt-auto pt-1 text-sm text-foreground/60", {
         "text-green-700 dark:text-green-500": props.tone === "ok",
         "text-amber-700 dark:text-amber-500": props.tone === "warn",
         "text-accent-red": props.tone === "bad",
@@ -95,23 +90,23 @@ function Note(props: { children: ReactNode; tone?: "ok" | "warn" | "bad"; title?
 
 const toF = (c: number) => Math.round(c * 1.8 + 32);
 
-function Temperature(props: { c: number | null; ts: number | null; limit: number; now: number }) {
+function Temperature(props: { c: number | null; ts: number | null; limit: number; now: number; compact?: boolean }) {
   if (props.c == null || props.ts == null) {
     return (
       <>
-        <Reading value="—" muted />
-        <Note>No reading yet</Note>
+        <Reading value="—" muted small={props.compact} />
+        <Note compact={props.compact}>No reading yet</Note>
       </>
     );
   }
   const age = props.now - props.ts;
   const stale = age > 600;
   const tone = props.c >= props.limit ? "bad" : props.c >= props.limit - 5 ? "warn" : "ok";
-  const word = tone === "bad" ? "Too hot" : tone === "warn" ? "Running warm" : "Normal";
+  const word = tone === "bad" ? "Too hot" : tone === "warn" ? "Running warm" : "";
   return (
     <>
-      <Reading value={props.c.toFixed(1)} unit={`°C · ${toF(props.c)} °F`} muted={stale} />
-      <Note tone={stale ? undefined : tone} title={`Safe up to ${props.limit} °C`}>
+      <Reading value={props.c.toFixed(1)} unit={`°C · ${toF(props.c)} °F`} muted={stale} small={props.compact} />
+      <Note tone={stale ? undefined : tone} title={`Safe up to ${props.limit} °C`} compact={props.compact}>
         {stale ? `Last reading ${ago(age)} ago` : word}
       </Note>
     </>
@@ -273,7 +268,7 @@ function AirisLivePage() {
               <div className="relative flex-1 flex flex-col">
                 <DividerHeading index={1}>Live View</DividerHeading>
                 <div className="py-8 px-0 md:px-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                  <MediaTile icon={<Box className="w-4 h-4" />} title="AIRIS on ADAPT" blurb="3D model, posed from live telemetry. Drag to look around.">
+                  <MediaTile title="3D view">
                     <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
                       <iframe
                         title="3D view of AIRIS on the ADAPT gondola"
@@ -283,7 +278,7 @@ function AirisLivePage() {
                       />
                     </div>
                   </MediaTile>
-                  <MediaTile icon={<Camera className="w-4 h-4" />} title="Engineering camera" blurb="Looks back at the telescope from the gondola.">
+                  <MediaTile title="Engineering camera">
                     <CameraFeed data={data} now={now} />
                   </MediaTile>
                 </div>
@@ -309,26 +304,36 @@ function AirisLivePage() {
                   <ReadingTile label="Altitude">
                     <Reading value={a ? Math.round(a.alt_ft).toLocaleString("en-US") : "—"} unit={a ? "ft" : undefined} muted={!a || (fixAge !== null && fixAge > 1800)} />
                     <Note tone={fixAge !== null && fixAge > 1800 ? "warn" : undefined}>
-                      {a ? `${(a.alt_ft * 0.0003048).toFixed(1)} km · floats near 140,000 ft` : "No GPS fix yet"}
+                      {a ? `${(a.alt_ft * 0.0003048).toFixed(1)} km` : "No GPS fix yet"}
                       {fixAge !== null && fixAge > 1800 ? ` · fix ${ago(fixAge)} old` : ""}
                     </Note>
                   </ReadingTile>
-                  <ReadingTile label="Jetson temp">
-                    <Temperature c={data?.jetson_c ?? null} ts={data?.jetson_ts ?? null} limit={95} now={now} />
+                  <ReadingTile label="Temperatures">
+                    <div className="flex flex-col gap-3">
+                      <div className="flex flex-col">
+                        <p className="uppercase font-mono text-xs font-semibold">Jetson</p>
+                        <Temperature c={data?.jetson_c ?? null} ts={data?.jetson_ts ?? null} limit={95} now={now} compact />
+                      </div>
+                      <div className="flex flex-col">
+                        <p className="uppercase font-mono text-xs font-semibold">Camera sensor</p>
+                        <Temperature c={data?.camera_c ?? null} ts={data?.camera_ts ?? null} limit={data?.camera_limit_c ?? 65} now={now} compact />
+                      </div>
+                    </div>
                   </ReadingTile>
-                  <ReadingTile label="Sensor temp">
-                    <Temperature c={data?.camera_c ?? null} ts={data?.camera_ts ?? null} limit={data?.camera_limit_c ?? 65} now={now} />
+                  <ReadingTile label="Images taken">
+                    <Reading value={data?.images_taken != null ? data.images_taken.toLocaleString("en-US") : "—"} muted={data?.images_taken == null} />
                   </ReadingTile>
                 </div>
 
                 <DividerHeading index={3}>Flight Track</DividerHeading>
                 <div className="py-8 px-0 md:px-4">
-                  <MediaTile icon={<MapIcon className="w-4 h-4" />} title="ADAPT position" blurb="The balloon's path around Antarctica, from the Columbia Scientific Balloon Facility's GPS.">
+                  <MediaTile title="ADAPT position">
                     <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start">
                       <div className="relative aspect-square w-full max-w-[44rem] mx-auto bg-deep-background rounded-sm border border-border overflow-hidden">
-                        <AntarcticaMap
-                          data={data}
-                          label={a ? `Map of Antarctica. ADAPT is at ${dm(a.lat, "N", "S")}, ${dm(a.lon, "E", "W")}, ${Math.round(fromMcm!)} km from McMurdo.` : "Map of Antarctica. Waiting for the balloon's position."}
+                        <img
+                          src={`https://www.csbf.nasa.gov/map/balloon11/balloon11.png?t=${Math.floor(now / 60)}`}
+                          alt="ADAPT's flight track over Antarctica, from the Columbia Scientific Balloon Facility"
+                          className="absolute inset-0 w-full h-full object-cover"
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-x-4 gap-y-5 lg:pt-2">
@@ -342,7 +347,7 @@ function AirisLivePage() {
                           value={a?.fix_ts ? `${new Date(a.fix_ts * 1000).toISOString().slice(11, 16)} UTC` : "—"}
                         />
                         <p className="col-span-2 text-sm text-foreground/60">
-                          {fixAge !== null ? `Position updated ${ago(fixAge)} ago.` : "Waiting for the first GPS fix."} McMurdo Station is where the balloon launched.
+                          {fixAge !== null ? `Position updated ${ago(fixAge)} ago.` : "Waiting for the first GPS fix."}
                         </p>
                       </div>
                     </div>
