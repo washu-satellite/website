@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, ExternalLink, House, Mail } from "lucide-react";
 import GenericPage from "@/components/GenericPage";
+import RedirectButton from "@/components/RedirectButton";
 import ScrollFrameBackground from "@/components/ScrollFrameBackground";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -87,6 +88,11 @@ function ProjectPage() {
               </>
             )}
           </div>
+          {p.liveUrl && (
+            <div>
+              <RedirectButton text="Live status" href={p.liveUrl} />
+            </div>
+          )}
         </div>
       }
     >
