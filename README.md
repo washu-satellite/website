@@ -33,6 +33,10 @@ yarn dev
 - `/src/types`: TypeScript type definitions that need to be centralized [generally it is best to write types within their most directly-applicable file]
 - `/src/util`: Miscellaneous utility functions
 
+### AIRIS live page
+
+`/airis` is the public live-status page for AIRIS (state, pointing, temperatures, camera, 3D view, ADAPT track). It is linked from the AIRIS project page, not from the homepage. It reads the AIRIS ground server's read-only feed `https://airis.oliveryeamanengineer.com/api/public` (CORS open) and embeds its 3D view (`/?embed=3d`) and camera (`/cam/0/frame`). Set `VITE_AIRIS_BASE` to point it at another server during development. Code: `src/routes/airis.tsx`, `src/components/airis/`.
+
 ## Usage
 
 ### Recent website changes

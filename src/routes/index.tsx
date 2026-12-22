@@ -9,7 +9,7 @@ import clsx from "clsx";
 import { FaArrowRightLong } from "react-icons/fa6";
 
 import { createFileRoute } from "@tanstack/react-router";
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { BookUp, Video } from "lucide-react";
 import RedirectButton from "@/components/RedirectButton";
 import Card from "@/components/Card";
@@ -20,21 +20,11 @@ import LaunchCountdown from "@/components/LaunchCountdown";
 import InstagramFeed from "@/components/InstagramFeed";
 import HeroCallout from "@/components/space/HeroCallout";
 import SocialLinks from "@/components/SocialLinks";
+import DividerHeading from "@/components/DividerHeading";
 
 export const Route = createFileRoute('/')({
   component: HomePage,
 });
-
-export function DividerHeading(props: React.PropsWithChildren<{
-  index: number
-}>) {
-  return (
-    <h2 className="relative bg-background text-foreground/40 dark:bg-background/0 shadow-sm dark:shadow-none w-screen border-y border-secondary -ml-[4rem] text-center py-4 font-mono font-light text-5xl z-10 uppercase">
-      {props.children}
-      <span className="absolute left-0 text-foreground/20 bg-deep-background/20 backdrop-blur-lg">0{props.index}</span>
-    </h2>
-  );
-}
 
 const bannerTextLoop = ["satellites", "science balloons", "interfaces", "earth stations"];
 

@@ -14,6 +14,8 @@ export type ProjectData = NavElement & {
     /** Where to anchor the background render. Default "right". */
     imagePosition?: 'left' | 'right' | 'center',
     imageSize?: string | number,
+    /** Public live-status page, shown as a button in the project header. */
+    liveUrl?: string,
     gridImage?: string,
     gridProps?: CSSProperties
 };
