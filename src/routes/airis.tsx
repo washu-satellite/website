@@ -130,6 +130,8 @@ function CameraFeed(props: { data: AirisLive | null; now: number }) {
   const [misses, setMisses] = useState(0);
   const [n, setN] = useState(0);
   const [retry, setRetry] = useState(0);
+  const [since] = useState(() => Date.now());
+  const waiting = Date.now() - since < 25_000;      // first frames take a few seconds: don't say "off" yet
 
   useEffect(() => {
     const id = setInterval(() => { if (!document.hidden) setN((x) => x + 1); }, stream ? 30_000 : 10_000);
@@ -161,8 +163,8 @@ function CameraFeed(props: { data: AirisLive | null; now: number }) {
     <div className="relative flex-1 min-h-[14rem] aspect-[4/3] lg:aspect-auto bg-black rounded-sm overflow-hidden border border-border">
       {!good && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-center p-6 bg-[repeating-linear-gradient(45deg,_var(--pattern-fg)_0,_var(--pattern-fg)_1px,_transparent_0,_transparent_50%)] bg-[size:10px_10px] [--pattern-fg:theme(colors.white/6%)]">
-          <p className="font-mono uppercase text-sm tracking-wider text-white/70">Camera off</p>
-          <p className="text-xs text-white/50 max-w-[18rem]">Frames show up here when the engineering camera is on.</p>
+          <p className="font-mono uppercase text-sm tracking-wider text-white/70">{waiting ? "Getting frames…" : "Camera off"}</p>
+          {!waiting && <p className="text-xs text-white/50 max-w-[18rem]">Frames show up here when the engineering camera is on.</p>}
         </div>
       )}
       {src && (
@@ -196,6 +198,20 @@ function kmBetween(a: [number, number], b: [number, number]) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+// Distance flown along ADAPT's GPS track (great-circle legs). Steps under 0.3 km are GPS jitter on the ground and are
+// held until the balloon has really moved, so a parked gondola adds nothing.
+function trackKm(track: [number, number, number][] | undefined, last: [number, number] | null) {
+  if (!track || track.length === 0) return null;
+  let km = 0, anchor: [number, number] = [track[0][0], track[0][1]];
+  const pts: [number, number][] = track.map((t) => [t[0], t[1]]);
+  if (last) pts.push(last);
+  for (const q of pts) {
+    const d = kmBetween(anchor, q);
+    if (d >= 0.3) { km += d; anchor = q; }
+  }
+  return km;
+}
+
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compass = (deg: number) => COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 
@@ -217,6 +233,7 @@ function AirisLivePage() {
   const p = data?.pointing ?? null;
   const a = data?.adapt ?? null;
   const fixAge = a?.fix_ts ? now - a.fix_ts : null;
+  const flownKm = trackKm(data?.track, a ? [a.lat, a.lon] : null);
   const fromMcm = a ? kmBetween([-77.846, 166.676], [a.lat, a.lon]) : null;
 
   return (
@@ -285,6 +302,10 @@ function AirisLivePage() {
                         {fixAge !== null && fixAge > 1800 ? ` · fix ${ago(fixAge)} old` : ""}
                       </Note>
                     </ReadingTile>
+                    <ReadingTile label="Distance traveled">
+                      <Reading value={flownKm != null ? Math.round(flownKm).toLocaleString("en-US") : "—"} unit={flownKm != null ? "km" : undefined} muted={flownKm == null || flownKm < 1} />
+                      {flownKm != null && <Note>{Math.round(flownKm * 0.621371).toLocaleString("en-US")} mi along ADAPT&rsquo;s track</Note>}
+                    </ReadingTile>
                     <ReadingTile label="Images taken">
                       <Reading value={data?.images_taken != null ? data.images_taken.toLocaleString("en-US") : "—"} muted={data?.images_taken == null} />
                     </ReadingTile>
@@ -309,6 +330,9 @@ function AirisLivePage() {
                         {state === "CONNECTING" ? "…" : state}
                       </p>
                       <Note>{detail}</Note>
+                      <p className="font-mono text-xs text-foreground/50 tabular-nums">
+                        {data ? `Updated ${ago(Math.max(0, now - data.ts))} ago` : "\u00a0"}
+                      </p>
                     </div>
                   </ReadingTile>
                 </div>
