@@ -187,6 +187,53 @@ function CameraFeed(props: { data: AirisLive | null; now: number }) {
   );
 }
 
+/**
+ * CSBF's webcams at the Long Duration Balloon camp near McMurdo, where ADAPT launches. Shown in place of the 3D
+ * view until the balloon is up (oli 2026-12-23). They are still JPEGs that CSBF refreshes, so we reload each minute.
+ */
+const CSBF_CAMS = [
+  { key: "N", label: "North", src: "https://www.balloonfacility.com/webcam/CSBFHDCamN.jpg" },
+  { key: "S", label: "South", src: "https://www.balloonfacility.com/webcam/CSBFHDCamS.jpg" },
+] as const;
+
+function CsbfFeed(props: { now: number }) {
+  const [cam, setCam] = useState(0);
+  const tick = Math.floor(props.now / 60);
+  const c = CSBF_CAMS[cam];
+  return (
+    <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
+      <img
+        key={c.key}
+        src={`${c.src}?t=${tick}`}
+        alt={`CSBF ${c.label.toLowerCase()} webcam at the Long Duration Balloon camp, Antarctica`}
+        className="absolute inset-0 w-full h-full object-cover"
+      />
+      <span className="absolute left-2 bottom-2 inline-flex items-center gap-2 rounded-sm border border-white/15 bg-black/60 backdrop-blur-md px-2 py-0.5 font-mono text-xs text-white/80">
+        <span className="w-1.5 h-1.5 rounded-full bg-accent-red motion-safe:animate-pulse" />
+        CSBF launch camp · {c.label}
+      </span>
+      <div className="absolute right-2 bottom-2 flex gap-1">
+        {CSBF_CAMS.map((k, i) => (
+          <button
+            key={k.key}
+            type="button"
+            onClick={() => setCam(i)}
+            aria-pressed={i === cam}
+            className={cn(
+              "rounded-sm border px-2 py-0.5 font-mono text-xs backdrop-blur-md",
+              i === cam ? "border-white/40 bg-white/20 text-white" : "border-white/15 bg-black/60 text-white/70 hover:text-white",
+            )}
+          >
+            {k.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const ALOFT_FT = 10_000;   // show the 3D view once ADAPT is above this; below it (or with no GPS yet) the CSBF camp webcam
+
 function dm(v: number, pos: string, neg: string) {
   const a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60;
   return `${d}° ${m.toFixed(2).padStart(5, "0")}′ ${v >= 0 ? pos : neg}`;
@@ -232,6 +279,14 @@ function AirisLivePage() {
         : data.detail;
   const p = data?.pointing ?? null;
   const a = data?.adapt ?? null;
+  // Latches once above 10,000 ft so it can't flicker; drops back only below 8,000 ft (a landing).
+  const [aloft, setAloft] = useState(false);
+  const altFt = a?.alt_ft ?? null;
+  useEffect(() => {
+    if (altFt == null) return;
+    if (altFt > ALOFT_FT) setAloft(true);
+    else if (altFt < ALOFT_FT * 0.8) setAloft(false);
+  }, [altFt]);
   const unhomed = !!p && !p.calibrated;      // encoders not zeroed on their index: the reported angles mean nothing
   const pk = p && p.calibrated ? p : null;  // pointing we can show
   const fixAge = a?.fix_ts ? now - a.fix_ts : null;
@@ -261,23 +316,29 @@ function AirisLivePage() {
               <div className="relative flex-1 flex flex-col">
                 <DividerHeading index={1}>Live View</DividerHeading>
                 <div className="py-8 px-0 md:px-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                  <MediaTile title="3D view">
-                    <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
-                      <iframe
-                        title="3D view of AIRIS on the ADAPT gondola"
-                        src={`${AIRIS_BASE}/?embed=3d`}
-                        loading="lazy"
-                        className={cn("absolute inset-0 w-full h-full border-0", unhomed && "opacity-40")}
-                      />
-                      {unhomed && (
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <p className="rounded-sm border border-white/15 bg-black/70 backdrop-blur-md px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-amber-500">
-                            Not homed · position unknown
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  </MediaTile>
+                  {aloft ? (
+                    <MediaTile title="3D view">
+                      <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
+                        <iframe
+                          title="3D view of AIRIS on the ADAPT gondola"
+                          src={`${AIRIS_BASE}/?embed=3d`}
+                          loading="lazy"
+                          className={cn("absolute inset-0 w-full h-full border-0", unhomed && "opacity-40")}
+                        />
+                        {unhomed && (
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                            <p className="rounded-sm border border-white/15 bg-black/70 backdrop-blur-md px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-amber-500">
+                              Not homed · position unknown
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </MediaTile>
+                  ) : (
+                    <MediaTile title="Launch site">
+                      <CsbfFeed now={now} />
+                    </MediaTile>
+                  )}
                   <MediaTile title="Engineering camera">
                     <CameraFeed data={data} now={now} />
                   </MediaTile>
