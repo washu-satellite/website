@@ -232,6 +232,8 @@ function AirisLivePage() {
         : data.detail;
   const p = data?.pointing ?? null;
   const a = data?.adapt ?? null;
+  const unhomed = !!p && !p.calibrated;      // encoders not zeroed on their index: the reported angles mean nothing
+  const pk = p && p.calibrated ? p : null;  // pointing we can show
   const fixAge = a?.fix_ts ? now - a.fix_ts : null;
   const flownKm = trackKm(data?.track, a ? [a.lat, a.lon] : null);
   const fromMcm = a ? kmBetween([-77.846, 166.676], [a.lat, a.lon]) : null;
@@ -241,12 +243,10 @@ function AirisLivePage() {
       <main>
         {/* Hero, in the homepage banner's type: mono chip, gradient lowercase headline. */}
         <section className="relative pt-28 md:pt-40 pb-12 px-4 lg:px-[4rem] overflow-hidden">
-          <img
-            src="/projects/airis.png"
-            alt=""
-            aria-hidden
-            className="pointer-events-none absolute -right-24 -top-8 w-[44rem] max-w-none opacity-70 dark:opacity-60 hidden md:block"
-          />
+          {/* The drawing fills only the middle of the square PNG: crop to it so it sits whole inside the header. */}
+          <div aria-hidden className="pointer-events-none absolute right-4 lg:right-[4rem] top-20 md:top-24 bottom-6 aspect-[1653/928] max-w-[55%] hidden md:block overflow-hidden opacity-70 dark:opacity-60">
+            <img src="/projects/airis.png" alt="" className="absolute max-w-none" style={{ width: "116.15%", left: "-9.07%", top: "-64.98%" }} />
+          </div>
           <div className="relative flex flex-col items-start gap-4 max-w-[46rem]">
             <h1 className="font-black text-6xl md:text-8xl uppercase text-foreground dark:text-white pb-2 dark:drop-shadow-[0_1.2px_1.2px_rgba(0,0,0,0.8)]">
               AIRIS
@@ -267,8 +267,15 @@ function AirisLivePage() {
                         title="3D view of AIRIS on the ADAPT gondola"
                         src={`${AIRIS_BASE}/?embed=3d`}
                         loading="lazy"
-                        className="absolute inset-0 w-full h-full border-0"
+                        className={cn("absolute inset-0 w-full h-full border-0", unhomed && "opacity-40")}
                       />
+                      {unhomed && (
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <p className="rounded-sm border border-white/15 bg-black/70 backdrop-blur-md px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-amber-500">
+                            Not homed · position unknown
+                          </p>
+                        </div>
+                      )}
                     </div>
                   </MediaTile>
                   <MediaTile title="Engineering camera">
@@ -281,17 +288,17 @@ function AirisLivePage() {
                   <ReadingTile label="Pointing">
                     <div className="flex flex-row items-center justify-between gap-3">
                       <div className="flex flex-col gap-1 font-mono tabular-nums">
-                        <p className={cn("text-2xl md:text-3xl font-semibold", (!p || !p.calibrated || stale) && "text-foreground/50")}>
-                          {p ? `${p.elev.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">elev</span>
+                        <p className={cn("text-2xl md:text-3xl font-semibold", (!pk || stale) && "text-foreground/50")}>
+                          {pk ? `${pk.elev.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">elev</span>
                         </p>
-                        <p className={cn("text-2xl md:text-3xl font-semibold", (!p || !p.calibrated || stale) && "text-foreground/50")}>
-                          {p ? `${p.az.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">az</span>
+                        <p className={cn("text-2xl md:text-3xl font-semibold", (!pk || stale) && "text-foreground/50")}>
+                          {pk ? `${pk.az.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">az</span>
                         </p>
                       </div>
-                      <PointingDial elev={p?.elev} az={p?.az} calibrated={p?.calibrated} className="max-w-[8.5rem] xl:max-w-[7rem] 2xl:max-w-[8.5rem]" />
+                      <PointingDial elev={pk?.elev} az={pk?.az} calibrated={!!pk} className="max-w-[8.5rem] xl:max-w-[7rem] 2xl:max-w-[8.5rem]" />
                     </div>
-                    <Note tone={p && !p.calibrated ? "warn" : undefined} title="Elevation is degrees above the horizon. Azimuth is measured from the front of the gondola, not from compass north.">
-                      {!p ? "No position yet" : p.calibrated ? describePointing(p.elev) : "Approximate until calibrated"}
+                    <Note tone={unhomed ? "warn" : undefined} title="Elevation is degrees above the horizon. Azimuth is measured from the front of the gondola, not from compass north.">
+                      {unhomed ? "Not homed, position unknown" : pk ? describePointing(pk.elev) : "No position yet"}
                     </Note>
                   </ReadingTile>
                   <div className="flex flex-col gap-4">
@@ -306,9 +313,6 @@ function AirisLivePage() {
                       <Reading value={flownKm != null ? Math.round(flownKm).toLocaleString("en-US") : "—"} unit={flownKm != null ? "km" : undefined} muted={flownKm == null || flownKm < 1} />
                       {flownKm != null && <Note>{Math.round(flownKm * 0.621371).toLocaleString("en-US")} mi along ADAPT&rsquo;s track</Note>}
                     </ReadingTile>
-                    <ReadingTile label="Images taken">
-                      <Reading value={data?.images_taken != null ? data.images_taken.toLocaleString("en-US") : "—"} muted={data?.images_taken == null} />
-                    </ReadingTile>
                   </div>
                   <ReadingTile label="Temperatures">
                     <div className="flex flex-col gap-3">
@@ -322,19 +326,24 @@ function AirisLivePage() {
                       </div>
                     </div>
                   </ReadingTile>
-                  <ReadingTile label="Mode">
-                    <div className="flex flex-col gap-1" aria-live="polite">
-                      <p className={cn("flex items-center gap-3 font-mono font-semibold text-2xl md:text-3xl tracking-[0.12em]", STATE_TEXT[state], stale && "opacity-50")}>
-                        <span className="sr-only">AIRIS status: </span>
-                        <span aria-hidden className={cn("w-2.5 h-2.5 rounded-full bg-current", state !== "OFFLINE" && state !== "CONNECTING" && !stale && "motion-safe:animate-pulse")} />
-                        {state === "CONNECTING" ? "…" : state}
-                      </p>
-                      <Note>{detail}</Note>
-                      <p className="font-mono text-xs text-foreground/50 tabular-nums">
-                        {data ? `Updated ${ago(Math.max(0, now - data.ts))} ago` : "\u00a0"}
-                      </p>
-                    </div>
-                  </ReadingTile>
+                  <div className="flex flex-col gap-4">
+                    <ReadingTile label="Mode">
+                      <div className="flex flex-col gap-1" aria-live="polite">
+                        <p className={cn("flex items-center gap-3 font-mono font-semibold text-2xl md:text-3xl tracking-[0.12em]", STATE_TEXT[state], stale && "opacity-50")}>
+                          <span className="sr-only">AIRIS status: </span>
+                          <span aria-hidden className={cn("w-2.5 h-2.5 rounded-full bg-current", state !== "OFFLINE" && state !== "CONNECTING" && !stale && "motion-safe:animate-pulse")} />
+                          {state === "CONNECTING" ? "…" : state}
+                        </p>
+                        <Note>{detail}</Note>
+                        <p className="font-mono text-xs text-foreground/50 tabular-nums">
+                          {data ? `Updated ${ago(Math.max(0, now - data.ts))} ago` : "\u00a0"}
+                        </p>
+                      </div>
+                    </ReadingTile>
+                    <ReadingTile label="Images taken">
+                      <Reading value={data?.images_taken != null ? data.images_taken.toLocaleString("en-US") : "—"} muted={data?.images_taken == null} />
+                    </ReadingTile>
+                  </div>
                 </div>
 
                 <DividerHeading index={3}>Flight Track</DividerHeading>
