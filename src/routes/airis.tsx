@@ -130,6 +130,8 @@ function CameraFeed(props: { data: AirisLive | null; now: number }) {
   const [misses, setMisses] = useState(0);
   const [n, setN] = useState(0);
   const [retry, setRetry] = useState(0);
+  const [since] = useState(() => Date.now());
+  const waiting = Date.now() - since < 25_000;      // first frames take a few seconds: don't say "off" yet
 
   useEffect(() => {
     const id = setInterval(() => { if (!document.hidden) setN((x) => x + 1); }, stream ? 30_000 : 10_000);
@@ -161,8 +163,8 @@ function CameraFeed(props: { data: AirisLive | null; now: number }) {
     <div className="relative flex-1 min-h-[14rem] aspect-[4/3] lg:aspect-auto bg-black rounded-sm overflow-hidden border border-border">
       {!good && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-center p-6 bg-[repeating-linear-gradient(45deg,_var(--pattern-fg)_0,_var(--pattern-fg)_1px,_transparent_0,_transparent_50%)] bg-[size:10px_10px] [--pattern-fg:theme(colors.white/6%)]">
-          <p className="font-mono uppercase text-sm tracking-wider text-white/70">Camera off</p>
-          <p className="text-xs text-white/50 max-w-[18rem]">Frames show up here when the engineering camera is on.</p>
+          <p className="font-mono uppercase text-sm tracking-wider text-white/70">{waiting ? "Getting frames…" : "Camera off"}</p>
+          {!waiting && <p className="text-xs text-white/50 max-w-[18rem]">Frames show up here when the engineering camera is on.</p>}
         </div>
       )}
       {src && (
@@ -185,6 +187,53 @@ function CameraFeed(props: { data: AirisLive | null; now: number }) {
   );
 }
 
+/**
+ * CSBF's webcams at the Long Duration Balloon camp near McMurdo, where ADAPT launches. Shown in place of the 3D
+ * view until the balloon is up (oli 2026-12-23). They are still JPEGs that CSBF refreshes, so we reload each minute.
+ */
+const CSBF_CAMS = [
+  { key: "N", label: "North", src: "https://www.balloonfacility.com/webcam/CSBFHDCamN.jpg" },
+  { key: "S", label: "South", src: "https://www.balloonfacility.com/webcam/CSBFHDCamS.jpg" },
+] as const;
+
+function CsbfFeed(props: { now: number }) {
+  const [cam, setCam] = useState(0);
+  const tick = Math.floor(props.now / 60);
+  const c = CSBF_CAMS[cam];
+  return (
+    <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
+      <img
+        key={c.key}
+        src={`${c.src}?t=${tick}`}
+        alt={`CSBF ${c.label.toLowerCase()} webcam at the Long Duration Balloon camp, Antarctica`}
+        className="absolute inset-0 w-full h-full object-cover"
+      />
+      <span className="absolute left-2 bottom-2 inline-flex items-center gap-2 rounded-sm border border-white/15 bg-black/60 backdrop-blur-md px-2 py-0.5 font-mono text-xs text-white/80">
+        <span className="w-1.5 h-1.5 rounded-full bg-accent-red motion-safe:animate-pulse" />
+        CSBF launch camp · {c.label}
+      </span>
+      <div className="absolute right-2 bottom-2 flex gap-1">
+        {CSBF_CAMS.map((k, i) => (
+          <button
+            key={k.key}
+            type="button"
+            onClick={() => setCam(i)}
+            aria-pressed={i === cam}
+            className={cn(
+              "rounded-sm border px-2 py-0.5 font-mono text-xs backdrop-blur-md",
+              i === cam ? "border-white/40 bg-white/20 text-white" : "border-white/15 bg-black/60 text-white/70 hover:text-white",
+            )}
+          >
+            {k.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const ALOFT_FT = 10_000;   // show the 3D view once ADAPT is above this; below it (or with no GPS yet) the CSBF camp webcam
+
 function dm(v: number, pos: string, neg: string) {
   const a = Math.abs(v), d = Math.floor(a), m = (a - d) * 60;
   return `${d}° ${m.toFixed(2).padStart(5, "0")}′ ${v >= 0 ? pos : neg}`;
@@ -194,6 +243,20 @@ function kmBetween(a: [number, number], b: [number, number]) {
   const R = 6371, r = Math.PI / 180, dp = (b[0] - a[0]) * r, dl = (b[1] - a[1]) * r;
   const h = Math.sin(dp / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dl / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// Distance flown along ADAPT's GPS track (great-circle legs). Steps under 0.3 km are GPS jitter on the ground and are
+// held until the balloon has really moved, so a parked gondola adds nothing.
+function trackKm(track: [number, number, number][] | undefined, last: [number, number] | null) {
+  if (!track || track.length === 0) return null;
+  let km = 0, anchor: [number, number] = [track[0][0], track[0][1]];
+  const pts: [number, number][] = track.map((t) => [t[0], t[1]]);
+  if (last) pts.push(last);
+  for (const q of pts) {
+    const d = kmBetween(anchor, q);
+    if (d >= 0.3) { km += d; anchor = q; }
+  }
+  return km;
 }
 
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -216,7 +279,18 @@ function AirisLivePage() {
         : data.detail;
   const p = data?.pointing ?? null;
   const a = data?.adapt ?? null;
+  // Latches once above 10,000 ft so it can't flicker; drops back only below 8,000 ft (a landing).
+  const [aloft, setAloft] = useState(false);
+  const altFt = a?.alt_ft ?? null;
+  useEffect(() => {
+    if (altFt == null) return;
+    if (altFt > ALOFT_FT) setAloft(true);
+    else if (altFt < ALOFT_FT * 0.8) setAloft(false);
+  }, [altFt]);
+  const unhomed = !!p && !p.calibrated;      // encoders not zeroed on their index: the reported angles mean nothing
+  const pk = p && p.calibrated ? p : null;  // pointing we can show
   const fixAge = a?.fix_ts ? now - a.fix_ts : null;
+  const flownKm = trackKm(data?.track, a ? [a.lat, a.lon] : null);
   const fromMcm = a ? kmBetween([-77.846, 166.676], [a.lat, a.lon]) : null;
 
   return (
@@ -224,12 +298,10 @@ function AirisLivePage() {
       <main>
         {/* Hero, in the homepage banner's type: mono chip, gradient lowercase headline. */}
         <section className="relative pt-28 md:pt-40 pb-12 px-4 lg:px-[4rem] overflow-hidden">
-          <img
-            src="/projects/airis.png"
-            alt=""
-            aria-hidden
-            className="pointer-events-none absolute -right-24 -top-8 w-[44rem] max-w-none opacity-70 dark:opacity-60 hidden md:block"
-          />
+          {/* The drawing fills only the middle of the square PNG: crop to it so it sits whole inside the header. */}
+          <div aria-hidden className="pointer-events-none absolute right-4 lg:right-[4rem] top-20 md:top-24 bottom-6 aspect-[1653/928] max-w-[55%] hidden md:block overflow-hidden opacity-70 dark:opacity-60">
+            <img src="/projects/airis.png" alt="" className="absolute max-w-none" style={{ width: "116.15%", left: "-9.07%", top: "-64.98%" }} />
+          </div>
           <div className="relative flex flex-col items-start gap-4 max-w-[46rem]">
             <h1 className="font-black text-6xl md:text-8xl uppercase text-foreground dark:text-white pb-2 dark:drop-shadow-[0_1.2px_1.2px_rgba(0,0,0,0.8)]">
               AIRIS
@@ -244,16 +316,29 @@ function AirisLivePage() {
               <div className="relative flex-1 flex flex-col">
                 <DividerHeading index={1}>Live View</DividerHeading>
                 <div className="py-8 px-0 md:px-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                  <MediaTile title="3D view">
-                    <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
-                      <iframe
-                        title="3D view of AIRIS on the ADAPT gondola"
-                        src={`${AIRIS_BASE}/?embed=3d`}
-                        loading="lazy"
-                        className="absolute inset-0 w-full h-full border-0"
-                      />
-                    </div>
-                  </MediaTile>
+                  {aloft ? (
+                    <MediaTile title="3D view">
+                      <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
+                        <iframe
+                          title="3D view of AIRIS on the ADAPT gondola"
+                          src={`${AIRIS_BASE}/?embed=3d`}
+                          loading="lazy"
+                          className={cn("absolute inset-0 w-full h-full border-0", unhomed && "opacity-40")}
+                        />
+                        {unhomed && (
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                            <p className="rounded-sm border border-white/15 bg-black/70 backdrop-blur-md px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-amber-500">
+                              Not homed · position unknown
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </MediaTile>
+                  ) : (
+                    <MediaTile title="Launch site">
+                      <CsbfFeed now={now} />
+                    </MediaTile>
+                  )}
                   <MediaTile title="Engineering camera">
                     <CameraFeed data={data} now={now} />
                   </MediaTile>
@@ -264,17 +349,17 @@ function AirisLivePage() {
                   <ReadingTile label="Pointing">
                     <div className="flex flex-row items-center justify-between gap-3">
                       <div className="flex flex-col gap-1 font-mono tabular-nums">
-                        <p className={cn("text-2xl md:text-3xl font-semibold", (!p || !p.calibrated || stale) && "text-foreground/50")}>
-                          {p ? `${p.elev.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">elev</span>
+                        <p className={cn("text-2xl md:text-3xl font-semibold", (!pk || stale) && "text-foreground/50")}>
+                          {pk ? `${pk.elev.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">elev</span>
                         </p>
-                        <p className={cn("text-2xl md:text-3xl font-semibold", (!p || !p.calibrated || stale) && "text-foreground/50")}>
-                          {p ? `${p.az.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">az</span>
+                        <p className={cn("text-2xl md:text-3xl font-semibold", (!pk || stale) && "text-foreground/50")}>
+                          {pk ? `${pk.az.toFixed(1)}°` : "—"} <span className="text-sm font-normal text-foreground/60">az</span>
                         </p>
                       </div>
-                      <PointingDial elev={p?.elev} az={p?.az} calibrated={p?.calibrated} className="max-w-[8.5rem] xl:max-w-[7rem] 2xl:max-w-[8.5rem]" />
+                      <PointingDial elev={pk?.elev} az={pk?.az} calibrated={!!pk} className="max-w-[8.5rem] xl:max-w-[7rem] 2xl:max-w-[8.5rem]" />
                     </div>
-                    <Note tone={p && !p.calibrated ? "warn" : undefined} title="Elevation is degrees above the horizon. Azimuth is measured from the front of the gondola, not from compass north.">
-                      {!p ? "No position yet" : p.calibrated ? describePointing(p.elev) : "Approximate until calibrated"}
+                    <Note tone={unhomed ? "warn" : undefined} title="Elevation is degrees above the horizon. Azimuth is measured from the front of the gondola, not from compass north.">
+                      {unhomed ? "Not homed, position unknown" : pk ? describePointing(pk.elev) : "No position yet"}
                     </Note>
                   </ReadingTile>
                   <div className="flex flex-col gap-4">
@@ -285,8 +370,9 @@ function AirisLivePage() {
                         {fixAge !== null && fixAge > 1800 ? ` · fix ${ago(fixAge)} old` : ""}
                       </Note>
                     </ReadingTile>
-                    <ReadingTile label="Images taken">
-                      <Reading value={data?.images_taken != null ? data.images_taken.toLocaleString("en-US") : "—"} muted={data?.images_taken == null} />
+                    <ReadingTile label="Distance traveled">
+                      <Reading value={flownKm != null ? Math.round(flownKm).toLocaleString("en-US") : "—"} unit={flownKm != null ? "km" : undefined} muted={flownKm == null || flownKm < 1} />
+                      {flownKm != null && <Note>{Math.round(flownKm * 0.621371).toLocaleString("en-US")} mi along ADAPT&rsquo;s track</Note>}
                     </ReadingTile>
                   </div>
                   <ReadingTile label="Temperatures">
@@ -301,16 +387,24 @@ function AirisLivePage() {
                       </div>
                     </div>
                   </ReadingTile>
-                  <ReadingTile label="Mode">
-                    <div className="flex flex-col gap-1" aria-live="polite">
-                      <p className={cn("flex items-center gap-3 font-mono font-semibold text-2xl md:text-3xl tracking-[0.12em]", STATE_TEXT[state], stale && "opacity-50")}>
-                        <span className="sr-only">AIRIS status: </span>
-                        <span aria-hidden className={cn("w-2.5 h-2.5 rounded-full bg-current", state !== "OFFLINE" && state !== "CONNECTING" && !stale && "motion-safe:animate-pulse")} />
-                        {state === "CONNECTING" ? "…" : state}
-                      </p>
-                      <Note>{detail}</Note>
-                    </div>
-                  </ReadingTile>
+                  <div className="flex flex-col gap-4">
+                    <ReadingTile label="Mode">
+                      <div className="flex flex-col gap-1" aria-live="polite">
+                        <p className={cn("flex items-center gap-3 font-mono font-semibold text-2xl md:text-3xl tracking-[0.12em]", STATE_TEXT[state], stale && "opacity-50")}>
+                          <span className="sr-only">AIRIS status: </span>
+                          <span aria-hidden className={cn("w-2.5 h-2.5 rounded-full bg-current", state !== "OFFLINE" && state !== "CONNECTING" && !stale && "motion-safe:animate-pulse")} />
+                          {state === "CONNECTING" ? "…" : state}
+                        </p>
+                        <Note>{detail}</Note>
+                        <p className="font-mono text-xs text-foreground/50 tabular-nums">
+                          {data ? `Updated ${ago(Math.max(0, now - data.ts))} ago` : "\u00a0"}
+                        </p>
+                      </div>
+                    </ReadingTile>
+                    <ReadingTile label="Images taken">
+                      <Reading value={data?.images_taken != null ? data.images_taken.toLocaleString("en-US") : "—"} muted={data?.images_taken == null} />
+                    </ReadingTile>
+                  </div>
                 </div>
 
                 <DividerHeading index={3}>Flight Track</DividerHeading>
