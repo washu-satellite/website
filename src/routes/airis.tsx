@@ -404,6 +404,13 @@ function HistoryChart(props: {
   );
 }
 
+/**
+ * Live view panels (oli 2026-12-30):
+ *   big slot:  engineering camera, or the 3D view while the camera has sent nothing for ENG_STALE_S
+ *   side slot: below 10,000 ft the CSBF launch video while it is on air, else the launch-site webcam;
+ *              above 10,000 ft the 3D view (or the engineering camera's last frame when the 3D view is in the big slot)
+ */
+const ENG_STALE_S = 180;
 const ALOFT_FT = 10_000;   // show the 3D view once ADAPT is above this; below it (or with no GPS yet) the CSBF camp webcam
 
 function dm(v: number, pos: string, neg: string) {
@@ -464,6 +471,34 @@ function AirisLivePage() {
   const adapt = useAdaptCams();
   const hist = useAirisHistory();
   const onAir = adapt.data?.video.on === true;
+  // Engineering camera without a new frame for 3 min (or never): the 3D view takes its big slot until a
+  // frame arrives (oli 2026-12-30). Not decided until the first feed answer, so the page doesn't flash.
+  const frameTs = data?.camera?.frame_ts ?? null;
+  const engStale = !!data && (frameTs == null || now - frameTs > ENG_STALE_S);
+  const engCam = (
+    <MediaTile title="Engineering camera">
+      <CameraFeed data={data} now={now} />
+    </MediaTile>
+  );
+  const threeD = (
+    <MediaTile title="3D view">
+      <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
+        <iframe
+          title="3D view of AIRIS on the ADAPT gondola"
+          src={`${AIRIS_BASE}/?embed=3d`}
+          loading="lazy"
+          className={cn("absolute inset-0 w-full h-full border-0", unhomed && "opacity-40")}
+        />
+        {unhomed && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <p className="rounded-sm border border-white/15 bg-black/70 backdrop-blur-md px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-amber-500">
+              Not homed · position unknown
+            </p>
+          </div>
+        )}
+      </div>
+    </MediaTile>
+  );
   const fixAge = a?.fix_ts ? now - a.fix_ts : null;
   const flownKm = trackKm(data?.track, a ? [a.lat, a.lon] : null);
   const fromMcm = a ? kmBetween([-77.846, 166.676], [a.lat, a.lon]) : null;
@@ -491,30 +526,10 @@ function AirisLivePage() {
               <div className="relative flex-1 flex flex-col">
                 <DividerHeading index={1}>Live View</DividerHeading>
                 <div className="py-8 px-0 md:px-4 grid gap-4 items-start lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                  <MediaTile title="Engineering camera">
-                    <CameraFeed data={data} now={now} />
-                  </MediaTile>
-                  {onAir ? (
+                  {engStale ? threeD : engCam}
+                  {aloft ? (engStale ? engCam : threeD) : onAir ? (
                     <MediaTile title="Launch video">
                       <LaunchVideo player={adapt.data!.video.player} />
-                    </MediaTile>
-                  ) : aloft ? (
-                    <MediaTile title="3D view">
-                      <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
-                        <iframe
-                          title="3D view of AIRIS on the ADAPT gondola"
-                          src={`${AIRIS_BASE}/?embed=3d`}
-                          loading="lazy"
-                          className={cn("absolute inset-0 w-full h-full border-0", unhomed && "opacity-40")}
-                        />
-                        {unhomed && (
-                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                            <p className="rounded-sm border border-white/15 bg-black/70 backdrop-blur-md px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-amber-500">
-                              Not homed · position unknown
-                            </p>
-                          </div>
-                        )}
-                      </div>
                     </MediaTile>
                   ) : (
                     <MediaTile title="Launch site">
