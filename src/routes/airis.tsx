@@ -5,6 +5,8 @@ import { StatField } from "@/components/stat-field";
 import PointingDial from "@/components/airis/PointingDial";
 import { AIRIS_BASE, ago, useAirisLive, useTicker, type AirisLive, type AirisState } from "@/components/airis/useAirisLive";
 import { cn } from "@/lib/utils";
+import type { AdaptCam, AdaptCams } from "./api/adapt-cams";
+import type { AirisHistory } from "./api/airis-history";
 
 export const Route = createFileRoute("/airis")({
   head: () => ({
@@ -160,7 +162,7 @@ function CameraFeed(props: { data: AirisLive | null; now: number }) {
   const src = stream ? `${AIRIS_BASE}/cam/0?r=${retry}` : good;
 
   return (
-    <div className="relative flex-1 min-h-[14rem] aspect-[4/3] lg:aspect-auto bg-black rounded-sm overflow-hidden border border-border">
+    <div className="relative min-h-[14rem] aspect-[4/3] bg-black rounded-sm overflow-hidden border border-border">
       {!good && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-center p-6 bg-[repeating-linear-gradient(45deg,_var(--pattern-fg)_0,_var(--pattern-fg)_1px,_transparent_0,_transparent_50%)] bg-[size:10px_10px] [--pattern-fg:theme(colors.white/6%)]">
           <p className="font-mono uppercase text-sm tracking-wider text-white/70">{waiting ? "Getting frames…" : "Camera off"}</p>
@@ -232,6 +234,176 @@ function CsbfFeed(props: { now: number }) {
   );
 }
 
+/**
+ * The ADAPT team's gondola cameras and CSBF's launch-video flag, read through our /api/adapt-cams relay
+ * (adapt-flight.org sends no CORS header). Polled every 10 s; keeps the last good answer if a poll fails.
+ */
+function useAdaptCams() {
+  const [data, setData] = useState<AdaptCams | null>(null);
+  const [got, setGot] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const r = await fetch("/api/adapt-cams", { cache: "no-store" });
+        if (r.ok) {
+          const j = (await r.json()) as AdaptCams;
+          if (alive && Array.isArray(j.cams)) {
+            setData(j);
+            setGot(Date.now() / 1000);
+          }
+        }
+      } catch {
+        // keep the last answer
+      }
+      if (alive) timer = setTimeout(poll, 10_000);
+    };
+    poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, []);
+  return { data, got };
+}
+
+/** One ADAPT camera: its newest picture, with how old it is. */
+function AdaptCamTile(props: { cam: AdaptCam; atS: number; nowS: number }) {
+  const { cam } = props;
+  const age = cam.age_s != null ? cam.age_s + Math.max(0, props.nowS - props.atS) : null;
+  const fresh = cam.up && age != null && age < 120;
+  const src = cam.files[0]?.[1];
+  return (
+    <MediaTile title={cam.name}>
+      <div className="relative aspect-[4/3] bg-black rounded-sm overflow-hidden border border-border">
+        {src ? (
+          <img
+            src={src}
+            srcSet={cam.files.map(([w, u]) => `${u} ${w}w`).join(", ")}
+            sizes="(min-width:1024px) 30vw, (min-width:640px) 45vw, 95vw"
+            width={cam.w}
+            height={cam.h}
+            alt={`ADAPT ${cam.name.toLowerCase()}, newest picture`}
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        ) : (
+          <p className="absolute inset-0 flex items-center justify-center font-mono text-xs uppercase tracking-wider text-white/50">
+            No picture yet
+          </p>
+        )}
+        <span className="absolute left-2 bottom-2 inline-flex items-center gap-2 rounded-sm border border-white/15 bg-black/60 backdrop-blur-md px-2 py-0.5 font-mono text-xs text-white/80">
+          <span className={cn("w-1.5 h-1.5 rounded-full", fresh ? "bg-accent-red motion-safe:animate-pulse" : "bg-white/40")} />
+          {age != null ? `${ago(age)} ago` : cam.up ? "Waiting" : "Offline"}
+        </span>
+      </div>
+    </MediaTile>
+  );
+}
+
+/** CSBF's launch stream. Only shown while adapt-flight.org reports it on air. */
+function LaunchVideo(props: { player: string }) {
+  return (
+    <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
+      <iframe
+        title="ADAPT launch video, live from NASA CSBF"
+        src={props.player}
+        allow="autoplay; fullscreen; picture-in-picture"
+        allowFullScreen
+        className="absolute inset-0 w-full h-full border-0"
+      />
+    </div>
+  );
+}
+
+/** The last 24 h of public readings, through our /api/airis-history relay. Refreshed every 5 min. */
+function useAirisHistory() {
+  const [data, setData] = useState<AirisHistory | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const r = await fetch("/api/airis-history");
+        if (r.ok) {
+          const j = (await r.json()) as AirisHistory;
+          if (alive && j.series) setData(j);
+        }
+      } catch {
+        // keep the last answer
+      }
+      if (alive) timer = setTimeout(poll, 300_000);
+    };
+    poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, []);
+  return data;
+}
+
+/** A small line chart in the tile style: title, newest value, a line over the last 24 h. */
+function HistoryChart(props: {
+  title: string;
+  unit: string;
+  points: [number, number][];
+  from: number;
+  to: number;
+  digits?: number;
+  minSpan: number;
+  /** Lowest value the axis may show (altitude never goes below 0). */
+  floor?: number;
+}) {
+  const { points, from, to } = props;
+  const W = 600;
+  const H = 200;
+  const pad = { l: 64, r: 8, t: 12, b: 30 };
+  const vals = points.map((p) => p[1]);
+  let lo = vals.length ? Math.min(...vals) : 0;
+  let hi = vals.length ? Math.max(...vals) : 1;
+  if (hi - lo < props.minSpan) {
+    const mid = (hi + lo) / 2;
+    lo = mid - props.minSpan / 2;
+    hi = mid + props.minSpan / 2;
+  }
+  if (props.floor != null && lo < props.floor) {
+    hi += props.floor - lo;
+    lo = props.floor;
+  }
+  const x = (t: number) => pad.l + ((t - from) / (to - from)) * (W - pad.l - pad.r);
+  const y = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b);
+  // Break the line where the readings stop for more than 20 min, rather than drawing across the gap.
+  let d = "";
+  points.forEach(([t, v], i) => {
+    const gap = i === 0 || t - points[i - 1][0] > 1200;
+    d += `${gap ? "M" : "L"}${x(t).toFixed(1)},${y(v).toFixed(1)}`;
+  });
+  const fmt = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: props.digits ?? 0 });
+  const last = points[points.length - 1];
+  return (
+    <ReadingTile label={props.title}>
+      <Reading value={last ? fmt(last[1]) : "—"} unit={last ? props.unit : undefined} muted={!last} />
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto text-accent-red" role="img" aria-label={`${props.title}, last 24 hours`}>
+        {[lo, hi].map((v) => (
+          <g key={v}>
+            <line x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} className="stroke-border" strokeDasharray="3 4" />
+            <text x={pad.l - 6} y={y(v) + 6} textAnchor="end" className="fill-foreground/50 font-mono" fontSize="17">
+              {fmt(v)}
+            </text>
+          </g>
+        ))}
+        <text x={pad.l} y={H - 6} className="fill-foreground/50 font-mono" fontSize="17">24 h ago</text>
+        <text x={W - pad.r} y={H - 6} textAnchor="end" className="fill-foreground/50 font-mono" fontSize="17">now</text>
+        {d && <path d={d} fill="none" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />}
+        {!d && (
+          <text x={W / 2} y={H / 2} textAnchor="middle" className="fill-foreground/50 font-mono" fontSize="18">No readings in the last 24 h</text>
+        )}
+      </svg>
+    </ReadingTile>
+  );
+}
+
 const ALOFT_FT = 10_000;   // show the 3D view once ADAPT is above this; below it (or with no GPS yet) the CSBF camp webcam
 
 function dm(v: number, pos: string, neg: string) {
@@ -289,6 +461,9 @@ function AirisLivePage() {
   }, [altFt]);
   const unhomed = !!p && !p.calibrated;      // encoders not zeroed on their index: the reported angles mean nothing
   const pk = p && p.calibrated ? p : null;  // pointing we can show
+  const adapt = useAdaptCams();
+  const hist = useAirisHistory();
+  const onAir = adapt.data?.video.on === true;
   const fixAge = a?.fix_ts ? now - a.fix_ts : null;
   const flownKm = trackKm(data?.track, a ? [a.lat, a.lon] : null);
   const fromMcm = a ? kmBetween([-77.846, 166.676], [a.lat, a.lon]) : null;
@@ -315,8 +490,15 @@ function AirisLivePage() {
               <div className="dots-vertical hidden dark:block absolute z-0 left-0 top-0 w-[10rem] opacity-60 h-full bg-repeat-y" />
               <div className="relative flex-1 flex flex-col">
                 <DividerHeading index={1}>Live View</DividerHeading>
-                <div className="py-8 px-0 md:px-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                  {aloft ? (
+                <div className="py-8 px-0 md:px-4 grid gap-4 items-start lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                  <MediaTile title="Engineering camera">
+                    <CameraFeed data={data} now={now} />
+                  </MediaTile>
+                  {onAir ? (
+                    <MediaTile title="Launch video">
+                      <LaunchVideo player={adapt.data!.video.player} />
+                    </MediaTile>
+                  ) : aloft ? (
                     <MediaTile title="3D view">
                       <div className="relative aspect-[16/10] bg-black rounded-sm overflow-hidden border border-border">
                         <iframe
@@ -339,10 +521,23 @@ function AirisLivePage() {
                       <CsbfFeed now={now} />
                     </MediaTile>
                   )}
-                  <MediaTile title="Engineering camera">
-                    <CameraFeed data={data} now={now} />
-                  </MediaTile>
                 </div>
+                {adapt.data && adapt.data.cams.length > 0 && (
+                  <div className="pb-8 px-0 md:px-4 flex flex-col gap-2">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {adapt.data.cams.map((c) => (
+                        <AdaptCamTile key={c.id} cam={c} atS={adapt.got} nowS={Date.now() / 1000} />
+                      ))}
+                    </div>
+                    <p className="text-sm text-foreground/60">
+                      ADAPT gondola cameras, from the ADAPT team at{" "}
+                      <a href="https://adapt-flight.org/" target="_blank" rel="noopener" className="underline hover:text-foreground">
+                        adapt-flight.org
+                      </a>
+                      .
+                    </p>
+                  </div>
+                )}
 
                 <DividerHeading index={2}>Telemetry</DividerHeading>
                 <div className="py-8 px-0 md:px-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -435,6 +630,17 @@ function AirisLivePage() {
                     </div>
                   </MediaTile>
                 </div>
+
+                {hist && (
+                  <>
+                    <DividerHeading index={4}>Last 24 Hours</DividerHeading>
+                    <div className="py-8 px-0 md:px-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                      <HistoryChart title="ADAPT altitude" unit="ft" points={hist.series.alt_ft} from={hist.from} to={hist.to} minSpan={1000} floor={0} />
+                      <HistoryChart title="Jetson temperature" unit="°C" points={hist.series.jetson_c} from={hist.from} to={hist.to} digits={1} minSpan={4} />
+                      <HistoryChart title="Jetson power" unit="W" points={hist.series.power_w} from={hist.from} to={hist.to} digits={1} minSpan={1} />
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
