@@ -31,6 +31,8 @@ import { Route as NewslettersSlugRouteImport } from './routes/newsletters/$slug'
 import { Route as DisciplinesDiscipline_slugRouteImport } from './routes/disciplines/$discipline_slug'
 import { Route as ApiTicketSignupsRouteImport } from './routes/api/ticket-signups'
 import { Route as ApiTicketSignupRouteImport } from './routes/api/ticket-signup'
+import { Route as ApiAirisHistoryRouteImport } from './routes/api/airis-history'
+import { Route as ApiAdaptCamsRouteImport } from './routes/api/adapt-cams'
 import { Route as TeamPeopleUser_slugRouteImport } from './routes/team/people/$user_slug'
 
 const SponsorsRoute = SponsorsRouteImport.update({
@@ -144,6 +146,16 @@ const ApiTicketSignupRoute = ApiTicketSignupRouteImport.update({
   path: '/api/ticket-signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAirisHistoryRoute = ApiAirisHistoryRouteImport.update({
+  id: '/api/airis-history',
+  path: '/api/airis-history',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdaptCamsRoute = ApiAdaptCamsRouteImport.update({
+  id: '/api/adapt-cams',
+  path: '/api/adapt-cams',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TeamPeopleUser_slugRoute = TeamPeopleUser_slugRouteImport.update({
   id: '/team/people/$user_slug',
   path: '/team/people/$user_slug',
@@ -164,6 +176,8 @@ export interface FileRoutesByFullPath {
   '/shop': typeof ShopRoute
   '/space': typeof SpaceRoute
   '/sponsors': typeof SponsorsRoute
+  '/api/adapt-cams': typeof ApiAdaptCamsRoute
+  '/api/airis-history': typeof ApiAirisHistoryRoute
   '/api/ticket-signup': typeof ApiTicketSignupRoute
   '/api/ticket-signups': typeof ApiTicketSignupsRoute
   '/disciplines/$discipline_slug': typeof DisciplinesDiscipline_slugRoute
@@ -189,6 +203,8 @@ export interface FileRoutesByTo {
   '/shop': typeof ShopRoute
   '/space': typeof SpaceRoute
   '/sponsors': typeof SponsorsRoute
+  '/api/adapt-cams': typeof ApiAdaptCamsRoute
+  '/api/airis-history': typeof ApiAirisHistoryRoute
   '/api/ticket-signup': typeof ApiTicketSignupRoute
   '/api/ticket-signups': typeof ApiTicketSignupsRoute
   '/disciplines/$discipline_slug': typeof DisciplinesDiscipline_slugRoute
@@ -215,6 +231,8 @@ export interface FileRoutesById {
   '/shop': typeof ShopRoute
   '/space': typeof SpaceRoute
   '/sponsors': typeof SponsorsRoute
+  '/api/adapt-cams': typeof ApiAdaptCamsRoute
+  '/api/airis-history': typeof ApiAirisHistoryRoute
   '/api/ticket-signup': typeof ApiTicketSignupRoute
   '/api/ticket-signups': typeof ApiTicketSignupsRoute
   '/disciplines/$discipline_slug': typeof DisciplinesDiscipline_slugRoute
@@ -242,6 +260,8 @@ export interface FileRouteTypes {
     | '/shop'
     | '/space'
     | '/sponsors'
+    | '/api/adapt-cams'
+    | '/api/airis-history'
     | '/api/ticket-signup'
     | '/api/ticket-signups'
     | '/disciplines/$discipline_slug'
@@ -267,6 +287,8 @@ export interface FileRouteTypes {
     | '/shop'
     | '/space'
     | '/sponsors'
+    | '/api/adapt-cams'
+    | '/api/airis-history'
     | '/api/ticket-signup'
     | '/api/ticket-signups'
     | '/disciplines/$discipline_slug'
@@ -292,6 +314,8 @@ export interface FileRouteTypes {
     | '/shop'
     | '/space'
     | '/sponsors'
+    | '/api/adapt-cams'
+    | '/api/airis-history'
     | '/api/ticket-signup'
     | '/api/ticket-signups'
     | '/disciplines/$discipline_slug'
@@ -318,6 +342,8 @@ export interface RootRouteChildren {
   ShopRoute: typeof ShopRoute
   SpaceRoute: typeof SpaceRoute
   SponsorsRoute: typeof SponsorsRoute
+  ApiAdaptCamsRoute: typeof ApiAdaptCamsRoute
+  ApiAirisHistoryRoute: typeof ApiAirisHistoryRoute
   ApiTicketSignupRoute: typeof ApiTicketSignupRoute
   ApiTicketSignupsRoute: typeof ApiTicketSignupsRoute
   DisciplinesDiscipline_slugRoute: typeof DisciplinesDiscipline_slugRoute
@@ -486,6 +512,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTicketSignupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/airis-history': {
+      id: '/api/airis-history'
+      path: '/api/airis-history'
+      fullPath: '/api/airis-history'
+      preLoaderRoute: typeof ApiAirisHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/adapt-cams': {
+      id: '/api/adapt-cams'
+      path: '/api/adapt-cams'
+      fullPath: '/api/adapt-cams'
+      preLoaderRoute: typeof ApiAdaptCamsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/team/people/$user_slug': {
       id: '/team/people/$user_slug'
       path: '/team/people/$user_slug'
@@ -510,6 +550,8 @@ const rootRouteChildren: RootRouteChildren = {
   ShopRoute: ShopRoute,
   SpaceRoute: SpaceRoute,
   SponsorsRoute: SponsorsRoute,
+  ApiAdaptCamsRoute: ApiAdaptCamsRoute,
+  ApiAirisHistoryRoute: ApiAirisHistoryRoute,
   ApiTicketSignupRoute: ApiTicketSignupRoute,
   ApiTicketSignupsRoute: ApiTicketSignupsRoute,
   DisciplinesDiscipline_slugRoute: DisciplinesDiscipline_slugRoute,
